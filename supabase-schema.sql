@@ -196,3 +196,60 @@ create policy "Video thumbnails: managers can update" on storage.objects
 create policy "Video thumbnails: managers can delete" on storage.objects
   for delete to authenticated
   using (bucket_id = 'video-thumbnails' and ((select public.is_video_admin()) or (select public.is_video_manager())));
+
+-- --------------------------------------------------
+-- アカウントの有効期限（2026-11-29 追加・適用済み）
+-- 空欄は無期限。指定日の終わり（日本時間）まで有効。管理者には付けない
+-- --------------------------------------------------
+alter table public.named_users add column if not exists expires_on date;
+
+create or replace function public.named_user_in_term(d date)
+returns boolean language sql stable set search_path to '' as $$
+  select d is null or d >= (now() at time zone 'Asia/Tokyo')::date;
+$$;
+
+create or replace function public.is_named_user()
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (
+    select 1 from public.named_users
+    where user_id = (select auth.uid())
+      and is_active = true
+      and public.named_user_in_term(expires_on)
+  );
+$$;
+
+create or replace function public.is_video_manager()
+returns boolean language sql stable security definer set search_path to 'public', 'auth' as $$
+  select
+    public.is_video_admin()
+    or exists (
+      select 1 from public.named_users
+      where user_id = auth.uid()
+        and is_active = true
+        and video_management_enabled = true
+        and public.named_user_in_term(expires_on)
+    );
+$$;
+
+create or replace function public.can_view_scorm_demo()
+returns boolean language sql stable security definer set search_path to '' as $$
+  select public.is_video_admin() or exists (
+    select 1 from public.named_users
+    where user_id = (select auth.uid())
+      and is_active
+      and scorm_demo_enabled
+      and public.named_user_in_term(expires_on)
+  );
+$$;
+
+create or replace function public.is_my_account_expired()
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (
+    select 1 from public.named_users
+    where user_id = (select auth.uid())
+      and not public.named_user_in_term(expires_on)
+  );
+$$;
+
+revoke execute on function public.is_my_account_expired() from public, anon;
+grant execute on function public.is_my_account_expired() to authenticated;

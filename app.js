@@ -2199,7 +2199,7 @@ function setupRealtime() {
 async function initialize() {
   setupEvents();
 
-  setAdminView("preview");
+  setAdminView("list");
 
   const { data, error } = await supabase.auth.getSession();
 

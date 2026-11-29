@@ -253,3 +253,7 @@ $$;
 
 revoke execute on function public.is_my_account_expired() from public, anon;
 grant execute on function public.is_my_account_expired() to authenticated;
+
+-- 管理者が画面から変更する列の更新を許可（2026-11-29 追加・適用済み）
+-- 行の制限は既存のRLS（管理者のみ）で行う
+grant update (scorm_demo_enabled, expires_on) on public.named_users to authenticated;

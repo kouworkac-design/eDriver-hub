@@ -1760,7 +1760,15 @@ async function loadNamedUsers() {
           ${escapeHTML(status.text)}
         </span>
         ${user.user_management_enabled ? '<span class="named-user-role">ユーザー管理者</span>' : ""}
+        <button
+          type="button"
+          class="small-button delete named-user-delete"
+          data-delete-user="${name}"
+          ${locked ? "disabled" : ""}
+        >削除</button>
       </div>
+
+      <div class="named-user-controls">
 
       <div class="user-expiry">
         <label>
@@ -1813,12 +1821,7 @@ async function loadNamedUsers() {
           <span>ユーザー管理権限</span>
         </label>` : ""}
 
-        <button
-          type="button"
-          class="small-button delete"
-          data-delete-user="${name}"
-          ${locked ? "disabled" : ""}
-        >削除</button>
+      </div>
       </div>
     </div>
   `;

@@ -257,3 +257,35 @@ grant execute on function public.is_my_account_expired() to authenticated;
 -- 管理者が画面から変更する列の更新を許可（2026-11-29 追加・適用済み）
 -- 行の制限は既存のRLS（管理者のみ）で行う
 grant update (scorm_demo_enabled, expires_on) on public.named_users to authenticated;
+
+-- --------------------------------------------------
+-- ユーザー管理権限（2026-11-29 追加・適用済み）
+-- 付与・解除は管理者のみ。付与された人は、ユーザー管理者ではない利用者の
+-- 作成・削除・有効期限・動画管理権限・SCORM閲覧を変更できる
+-- 作成・削除はEdge Function（supabase/functions/）で行う
+-- --------------------------------------------------
+alter table public.named_users add column if not exists user_management_enabled boolean not null default false;
+
+create or replace function public.is_user_manager()
+returns boolean language sql stable security definer set search_path to '' as $$
+  select public.is_video_admin() or exists (
+    select 1 from public.named_users
+    where user_id = (select auth.uid())
+      and is_active
+      and user_management_enabled
+      and public.named_user_in_term(expires_on)
+  );
+$$;
+revoke execute on function public.is_user_manager() from public, anon;
+grant execute on function public.is_user_manager() to authenticated;
+
+create policy "User managers can view named users" on public.named_users
+  for select to authenticated
+  using ((select public.is_user_manager()));
+
+create policy "User managers can update regular users" on public.named_users
+  for update to authenticated
+  using ((select public.is_user_manager()) and not user_management_enabled)
+  with check ((select public.is_user_manager()) and not user_management_enabled);
+
+grant update (user_management_enabled) on public.named_users to authenticated;

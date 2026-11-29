@@ -13,6 +13,7 @@ let currentCategory = "新着動画";
 let isAdmin = false;
 let isNamedUser = false;
 let isVideoManager = false;
+let isUserManager = false;
 let canViewScormDemo = false;
 let currentUser = null;
 
@@ -276,6 +277,10 @@ async function makeInternalEmail(username) {
   return `u-${hash.slice(0, 48)}@named-login.invalid`;
 }
 
+function canManageUsers() {
+  return isAdmin || isUserManager;
+}
+
 function canManageVideos() {
   return isAdmin || isVideoManager;
 }
@@ -468,10 +473,16 @@ function renderVideos() {
 
 function updateAdminView() {
   const canManage = canManageVideos();
+  const canUsers = canManageUsers();
 
   if ($("adminPanel")) {
-    $("adminPanel").classList.toggle("hidden", !canManage);
+    $("adminPanel").classList.toggle("hidden", !canManage && !canUsers);
   }
+
+  // 動画系のタブは動画を管理できる人だけ
+  document
+    .querySelectorAll('[data-admin-pane="form"], [data-admin-pane="videos"], [data-admin-pane="tags"]')
+    .forEach((pane) => pane.classList.toggle("hidden", !canManage));
 
   if ($("adminLoginBtn")) {
     $("adminLoginBtn").classList.toggle("hidden", !!currentUser);
@@ -484,13 +495,12 @@ function updateAdminView() {
   if ($("managementRoleLabel")) {
     $("managementRoleLabel").textContent = isAdmin
       ? "管理者"
-      : isVideoManager
-        ? "動画管理権限"
-        : "";
+      : [isUserManager && "ユーザー管理権限", isVideoManager && "動画管理権限"]
+        .filter(Boolean).join("・");
   }
 
   if ($("namedUserManagement")) {
-    $("namedUserManagement").classList.toggle("hidden", !isAdmin);
+    $("namedUserManagement").classList.toggle("hidden", !canUsers);
   }
 
   updateAdminTabs();
@@ -1462,6 +1472,7 @@ async function checkUserRole(user) {
   isAdmin = false;
   isNamedUser = false;
   isVideoManager = false;
+  isUserManager = false;
   canViewScormDemo = false;
 
   if (user) {
@@ -1516,6 +1527,15 @@ async function checkUserRole(user) {
 
     isVideoManager = managerData === true;
 
+    const { data: userManagerData, error: userManagerError } =
+      await supabase.rpc("is_user_manager");
+
+    if (userManagerError) {
+      console.error("ユーザー管理権限確認エラー:", userManagerError);
+    }
+
+    isUserManager = userManagerData === true;
+
     const { data: demoData, error: demoError } =
       await supabase.rpc("can_view_scorm_demo");
 
@@ -1532,11 +1552,14 @@ async function checkUserRole(user) {
   await loadTags();
   await loadVideos();
 
-  if (isAdmin) {
+  if (canManageUsers()) {
     await loadNamedUsers();
-    await loadScormDemoFiles();
   } else if ($("namedUserList")) {
     $("namedUserList").innerHTML = "";
+  }
+
+  if (isAdmin) {
+    await loadScormDemoFiles();
   }
 }
 
@@ -1578,7 +1601,7 @@ function getUserStatus(user) {
 }
 
 async function changeUserExpiry(username, expiresOn) {
-  if (!isAdmin) return;
+  if (!canManageUsers()) return;
 
   if (expiresOn !== null && !EXPIRY_DATE_RE.test(expiresOn)) {
     showMessage("namedUserMessage", "有効期限の日付を正しく入力してください。");
@@ -1609,7 +1632,7 @@ async function changeUserExpiry(username, expiresOn) {
 async function createNamedUser(event) {
   event.preventDefault();
 
-  if (!isAdmin) {
+  if (!canManageUsers()) {
     showMessage("namedUserMessage", "管理者ログインが必要です。");
     return;
   }
@@ -1696,14 +1719,14 @@ async function createNamedUser(event) {
 }
 
 async function loadNamedUsers() {
-  if (!isAdmin) return;
+  if (!canManageUsers()) return;
 
   const list = $("namedUserList");
   if (!list) return;
 
   const { data, error } = await supabase
     .from("named_users")
-    .select("username, is_active, created_at, video_management_enabled, scorm_demo_enabled, expires_on")
+    .select("username, is_active, created_at, video_management_enabled, scorm_demo_enabled, expires_on, user_management_enabled")
     .order("created_at", { ascending: false });
 
   if (error) {
@@ -1723,6 +1746,9 @@ async function loadNamedUsers() {
     const status = getUserStatus(user);
     const name = escapeHTML(user.username);
     const expiresOn = EXPIRY_DATE_RE.test(user.expires_on || "") ? user.expires_on : "";
+    // ユーザー管理権限を持つ人の変更・削除は管理者だけ
+    const locked = user.user_management_enabled && !isAdmin;
+    const lockAttr = locked ? "disabled" : "";
 
     return `
     <div class="named-user-item">
@@ -1733,6 +1759,7 @@ async function loadNamedUsers() {
         <span class="named-user-status ${status.className}">
           ${escapeHTML(status.text)}
         </span>
+        ${user.user_management_enabled ? '<span class="named-user-role">ユーザー管理者</span>' : ""}
       </div>
 
       <div class="user-expiry">
@@ -1743,13 +1770,14 @@ async function loadNamedUsers() {
             data-expiry-user="${name}"
             value="${expiresOn}"
             aria-label="${name}の有効期限"
+            ${lockAttr}
           >
         </label>
         <button
           type="button"
           class="small-button"
           data-expiry-clear="${name}"
-          ${expiresOn ? "" : "disabled"}
+          ${expiresOn && !locked ? "" : "disabled"}
         >無期限にする</button>
       </div>
 
@@ -1759,7 +1787,7 @@ async function loadNamedUsers() {
             type="checkbox"
             data-manager-user="${escapeHTML(user.username)}"
             ${user.video_management_enabled ? "checked" : ""}
-            ${!user.is_active ? "disabled" : ""}
+            ${!user.is_active || locked ? "disabled" : ""}
           >
           <span>動画管理権限</span>
         </label>
@@ -1769,10 +1797,28 @@ async function loadNamedUsers() {
             type="checkbox"
             data-demo-user="${escapeHTML(user.username)}"
             ${user.scorm_demo_enabled ? "checked" : ""}
-            ${!user.is_active ? "disabled" : ""}
+            ${!user.is_active || locked ? "disabled" : ""}
           >
           <span>SCORM体験版</span>
         </label>
+
+        ${isAdmin ? `
+        <label class="permission-toggle">
+          <input
+            type="checkbox"
+            data-usermgr-user="${name}"
+            ${user.user_management_enabled ? "checked" : ""}
+            ${!user.is_active ? "disabled" : ""}
+          >
+          <span>ユーザー管理権限</span>
+        </label>` : ""}
+
+        <button
+          type="button"
+          class="small-button delete"
+          data-delete-user="${name}"
+          ${locked ? "disabled" : ""}
+        >削除</button>
       </div>
     </div>
   `;
@@ -1780,7 +1826,7 @@ async function loadNamedUsers() {
 }
 
 async function changeUserPermission(username, enabled) {
-  if (!isAdmin) return;
+  if (!canManageUsers()) return;
 
   const { error } = await supabase
     .from("named_users")
@@ -1801,8 +1847,60 @@ async function changeUserPermission(username, enabled) {
   );
 }
 
-async function changeScormDemoPermission(username, enabled) {
+async function changeUserManagerPermission(username, enabled) {
   if (!isAdmin) return;
+
+  const { error } = await supabase
+    .from("named_users")
+    .update({ user_management_enabled: enabled })
+    .eq("username", username);
+
+  if (error) {
+    console.error("ユーザー管理権限の変更エラー:", error);
+    alert("ユーザー管理権限を変更できませんでした。");
+  } else {
+    showMessage(
+      "namedUserMessage",
+      `${username} のユーザー管理権限を${enabled ? "付与" : "解除"}しました。`,
+      false
+    );
+  }
+
+  await loadNamedUsers();
+}
+
+async function deleteNamedUser(username) {
+  if (!canManageUsers()) return;
+
+  const ok = confirm(
+    `ユーザー「${username}」を削除しますか？\nアカウントは完全に削除され、元に戻せません。`
+  );
+  if (!ok) return;
+
+  try {
+    const { data, error } = await supabase.functions.invoke(
+      "delete-named-user",
+      { body: { username } }
+    );
+
+    if (error) {
+      let detail = "";
+      try { detail = (await error.context?.json())?.error || ""; } catch { /* 本文なし */ }
+      throw new Error(detail || "ユーザーを削除できませんでした。");
+    }
+    if (!data?.success) throw new Error(data?.error || "ユーザーを削除できませんでした。");
+
+    showMessage("namedUserMessage", `「${username}」を削除しました。`, false);
+  } catch (error) {
+    console.error("ユーザー削除エラー:", error);
+    showMessage("namedUserMessage", error.message || "ユーザーを削除できませんでした。");
+  }
+
+  await loadNamedUsers();
+}
+
+async function changeScormDemoPermission(username, enabled) {
+  if (!canManageUsers()) return;
 
   const { error } = await supabase
     .from("named_users")
@@ -2253,9 +2351,18 @@ function setupEvents() {
   bindEvent("namedUserList", "click", (event) => {
     const clear = event.target.closest("[data-expiry-clear]");
     if (clear && !clear.disabled) changeUserExpiry(clear.dataset.expiryClear, null);
+
+    const del = event.target.closest("[data-delete-user]");
+    if (del && !del.disabled) deleteNamedUser(del.dataset.deleteUser);
   });
 
   bindEvent("namedUserList", "change", (event) => {
+    const userMgr = event.target.closest("[data-usermgr-user]");
+    if (userMgr) {
+      changeUserManagerPermission(userMgr.dataset.usermgrUser, userMgr.checked);
+      return;
+    }
+
     const expiryInput = event.target.closest("[data-expiry-user]");
     if (expiryInput) {
       if (expiryInput.value) changeUserExpiry(expiryInput.dataset.expiryUser, expiryInput.value);

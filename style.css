@@ -1462,3 +1462,38 @@ textarea {
   flex: 1 1 auto;
   align-items: center;
 }
+
+/* ユーザー一覧：上に名前と削除、下に期限と権限のチェック */
+.named-user-item {
+  display: block;
+}
+
+.named-user-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.named-user-delete {
+  margin-left: auto;
+}
+
+.named-user-delete:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.named-user-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #e5eaf0;
+}
+
+.named-user-controls .permission-toggles {
+  justify-content: flex-start;
+}

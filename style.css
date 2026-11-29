@@ -1424,3 +1424,41 @@ textarea {
 .user-expiry label span {
   white-space: nowrap;
 }
+
+/* ユーザー管理者の目印・削除ボタン */
+.named-user-role {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--blue-light);
+  color: var(--blue);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.permission-toggles .small-button.delete:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ユーザー一覧：1行目に名前と状態、2行目に操作 */
+.named-user-item {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.named-user-info {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.named-user-role {
+  white-space: nowrap;
+}
+
+.named-user-item .permission-toggles {
+  flex: 1 1 auto;
+  align-items: center;
+}

@@ -1382,3 +1382,45 @@ textarea {
     color: white;
   }
 }
+
+/* アカウントの有効期限 */
+.user-form-hint {
+  grid-column: 1 / -1;
+  margin-top: -6px;
+}
+
+.named-user-status.warning {
+  color: #b45309;
+}
+
+.user-expiry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.user-expiry label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #536173;
+}
+
+.user-expiry input[type="date"] {
+  padding: 6px 8px;
+  border: 1px solid #d9e2eb;
+  border-radius: 6px;
+  font-size: 13px;
+  background: white;
+}
+
+.user-expiry .small-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.user-expiry label span {
+  white-space: nowrap;
+}

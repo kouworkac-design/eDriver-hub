@@ -1477,6 +1477,27 @@ async function checkUserRole(user) {
 
     isAdmin = !!adminData;
 
+    // 期限切れのユーザーはログアウトさせる（閲覧の制限自体はDB側でも行う）
+    if (!isAdmin) {
+      const { data: expired, error: expiredError } =
+        await supabase.rpc("is_my_account_expired");
+
+      if (expiredError) {
+        console.error("有効期限の確認エラー:", expiredError);
+      }
+
+      if (expired === true) {
+        await supabase.auth.signOut();
+        const dialog = $("loginDialog");
+        if (dialog && !dialog.open) dialog.showModal();
+        showMessage(
+          "loginMessage",
+          "アカウントの有効期限が切れています。管理者にお問い合わせください。"
+        );
+        return;
+      }
+    }
+
     const { data: namedData, error: namedError } =
       await supabase.rpc("is_named_user");
 
@@ -1523,6 +1544,68 @@ async function checkUserRole(user) {
 // ネームドユーザー発行・権限変更
 // --------------------------------------------------
 
+// --------------------------------------------------
+// アカウントの有効期限（日本時間の日付で管理。空欄は無期限）
+// --------------------------------------------------
+
+const EXPIRY_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function todayInTokyo() {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(new Date());
+}
+
+function daysUntil(dateText) {
+  const toUtc = (text) => {
+    const [y, m, d] = text.split("-").map(Number);
+    return Date.UTC(y, m - 1, d);
+  };
+  return Math.round((toUtc(dateText) - toUtc(todayInTokyo())) / 86400000);
+}
+
+function formatJpDate(dateText) {
+  const [y, m, d] = dateText.split("-").map(Number);
+  return `${y}年${m}月${d}日`;
+}
+
+function getUserStatus(user) {
+  if (!user.is_active) return { text: "利用停止中", className: "inactive" };
+  if (!user.expires_on) return { text: "利用中（無期限）", className: "" };
+
+  const days = daysUntil(user.expires_on);
+  if (days < 0) return { text: "期限切れ", className: "inactive" };
+  if (days === 0) return { text: "利用中（今日まで）", className: "warning" };
+  return { text: `利用中（あと${days}日）`, className: days <= 7 ? "warning" : "" };
+}
+
+async function changeUserExpiry(username, expiresOn) {
+  if (!isAdmin) return;
+
+  if (expiresOn !== null && !EXPIRY_DATE_RE.test(expiresOn)) {
+    showMessage("namedUserMessage", "有効期限の日付を正しく入力してください。");
+    return;
+  }
+
+  const { error } = await supabase
+    .from("named_users")
+    .update({ expires_on: expiresOn })
+    .eq("username", username);
+
+  if (error) {
+    console.error("有効期限の変更エラー:", error);
+    alert("有効期限を変更できませんでした。");
+  } else {
+    showMessage(
+      "namedUserMessage",
+      expiresOn
+        ? `${username} の有効期限を${formatJpDate(expiresOn)}までにしました。`
+        : `${username} を無期限にしました。`,
+      false
+    );
+  }
+
+  await loadNamedUsers();
+}
+
 async function createNamedUser(event) {
   event.preventDefault();
 
@@ -1533,6 +1616,12 @@ async function createNamedUser(event) {
 
   const username = $("namedUsername").value.trim();
   const password = $("namedPassword").value;
+  const expiresOn = $("namedExpiresOn")?.value || "";
+
+  if (expiresOn && (!EXPIRY_DATE_RE.test(expiresOn) || daysUntil(expiresOn) < 0)) {
+    showMessage("namedUserMessage", "有効期限には今日以降の日付を指定してください。");
+    return;
+  }
 
   if (!username || username.length > 64) {
     showMessage("namedUserMessage", "ログインIDは1〜64文字で入力してください。");
@@ -1572,9 +1661,22 @@ async function createNamedUser(event) {
 
     $("createNamedUserForm").reset();
 
+    let expiryNote = "";
+    if (expiresOn) {
+      const { error: expiryError } = await supabase
+        .from("named_users")
+        .update({ expires_on: expiresOn })
+        .eq("username", username);
+
+      expiryNote = expiryError
+        ? "（有効期限は保存できませんでした。一覧から設定してください）"
+        : `（${formatJpDate(expiresOn)}まで有効）`;
+      if (expiryError) console.error("有効期限の保存エラー:", expiryError);
+    }
+
     showMessage(
       "namedUserMessage",
-      `「${username}」を発行しました。`,
+      `「${username}」を発行しました。${expiryNote}`,
       false
     );
 
@@ -1601,7 +1703,7 @@ async function loadNamedUsers() {
 
   const { data, error } = await supabase
     .from("named_users")
-    .select("username, is_active, created_at, video_management_enabled, scorm_demo_enabled")
+    .select("username, is_active, created_at, video_management_enabled, scorm_demo_enabled, expires_on")
     .order("created_at", { ascending: false });
 
   if (error) {
@@ -1617,15 +1719,38 @@ async function loadNamedUsers() {
     return;
   }
 
-  list.innerHTML = data.map((user) => `
+  list.innerHTML = data.map((user) => {
+    const status = getUserStatus(user);
+    const name = escapeHTML(user.username);
+    const expiresOn = EXPIRY_DATE_RE.test(user.expires_on || "") ? user.expires_on : "";
+
+    return `
     <div class="named-user-item">
       <div class="named-user-info">
         <span class="named-user-name">
-          ${escapeHTML(user.username)}
+          ${name}
         </span>
-        <span class="named-user-status ${user.is_active ? "" : "inactive"}">
-          ${user.is_active ? "利用中" : "利用停止中"}
+        <span class="named-user-status ${status.className}">
+          ${escapeHTML(status.text)}
         </span>
+      </div>
+
+      <div class="user-expiry">
+        <label>
+          <span>有効期限</span>
+          <input
+            type="date"
+            data-expiry-user="${name}"
+            value="${expiresOn}"
+            aria-label="${name}の有効期限"
+          >
+        </label>
+        <button
+          type="button"
+          class="small-button"
+          data-expiry-clear="${name}"
+          ${expiresOn ? "" : "disabled"}
+        >無期限にする</button>
       </div>
 
       <div class="permission-toggles">
@@ -1650,7 +1775,8 @@ async function loadNamedUsers() {
         </label>
       </div>
     </div>
-  `).join("");
+  `;
+  }).join("");
 }
 
 async function changeUserPermission(username, enabled) {
@@ -2124,7 +2250,18 @@ function setupEvents() {
   bindEvent("scormDemoDialog", "close", closeScormDemo);
   bindEvent("scormDemoUploadForm", "submit", uploadScormDemoFiles);
 
+  bindEvent("namedUserList", "click", (event) => {
+    const clear = event.target.closest("[data-expiry-clear]");
+    if (clear && !clear.disabled) changeUserExpiry(clear.dataset.expiryClear, null);
+  });
+
   bindEvent("namedUserList", "change", (event) => {
+    const expiryInput = event.target.closest("[data-expiry-user]");
+    if (expiryInput) {
+      if (expiryInput.value) changeUserExpiry(expiryInput.dataset.expiryUser, expiryInput.value);
+      return;
+    }
+
     const demoCheckbox = event.target.closest("[data-demo-user]");
     if (demoCheckbox) {
       changeScormDemoPermission(
